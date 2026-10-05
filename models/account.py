@@ -4,7 +4,8 @@ from odoo import Command, models, fields, api, tools, _
 from odoo.exceptions import UserError, ValidationError
 
 from lxml import etree, html
-from datetime import datetime
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 import base64
 import requests
@@ -29,6 +30,7 @@ class AccountMove(models.Model):
     numero_fel = fields.Char('Numero FEL', copy=False)
     numero_acceso_fel = fields.Integer('Numero Acceso FEL', copy=False)
     contingencia_fel = fields.Boolean('Contingencia FEL', copy=False)
+    fecha_hora_emision_fel = fields.Datetime('Fecha y hora de emisión FEL', copy=False, readonly=True)
     factura_original_id = fields.Many2one('account.move', string='Factura original FEL', domain="[('invoice_date', '!=', False)]")
     consignatario_fel = fields.Many2one('res.partner', string='Consignatario o Destinatario FEL')
     exportador_fel = fields.Many2one('res.partner', string='Exportador FEL')
@@ -98,6 +100,43 @@ class AccountMove(models.Model):
             return True
 
         return False
+
+    def _fel_now_guatemala(self):
+        """Odoo stores datetimes in UTC; fiscal dates always use Guatemala."""
+        utc_now = fields.Datetime.to_datetime(fields.Datetime.now())
+        return utc_now.replace(tzinfo=timezone.utc).astimezone(ZoneInfo('America/Guatemala'))
+
+    def _fel_fecha_hora_emision(self):
+        self.ensure_one()
+        # Never regenerate the timestamp of an already certified document.
+        # Annulments must reference the exact emission timestamp in its XML.
+        if self.firma_fel:
+            for attachment in (self.resultado_xml_fel, self.documento_xml_fel):
+                if not attachment:
+                    continue
+                try:
+                    root = etree.fromstring(base64.b64decode(attachment))
+                    timestamps = root.xpath("//*[local-name()='DatosGenerales']/@FechaHoraEmision")
+                except (ValueError, etree.XMLSyntaxError):
+                    continue
+                if timestamps:
+                    return timestamps[0]
+            raise ValidationError(_('No se encontró la fecha de emisión del XML FEL original. Recupere el XML certificado antes de anular la factura.'))
+
+        local_now = self._fel_now_guatemala()
+        if not self.invoice_date:
+            self.invoice_date = local_now.date()
+        stored = fields.Datetime.to_datetime(self.fecha_hora_emision_fel)
+        if stored:
+            emission = stored.replace(tzinfo=timezone.utc).astimezone(ZoneInfo('America/Guatemala'))
+        else:
+            emission = None
+        # Stable on retries, but an explicit correction of invoice_date before
+        # certification must also be reflected in the XML.
+        if not emission or emission.date() != self.invoice_date:
+            emission = datetime.combine(self.invoice_date, local_now.time(), tzinfo=ZoneInfo('America/Guatemala'))
+            self.fecha_hora_emision_fel = emission.astimezone(timezone.utc).replace(tzinfo=None)
+        return emission.isoformat(timespec='seconds')
 
     def action_open_anular_factura_wizard(self):
         self.ensure_one()
@@ -426,9 +465,7 @@ class AccountMove(models.Model):
         if factura.currency_id.id != factura.company_id.currency_id.id:
             moneda = "USD"
 
-        fecha = factura.invoice_date.strftime('%Y-%m-%d') if factura.invoice_date else fields.Date.today().strftime('%Y-%m-%d')
-        hora = "00:00:00-06:00"
-        fecha_hora = fecha+'T'+hora
+        fecha_hora = factura._fel_fecha_hora_emision()
         DatosGenerales = etree.SubElement(DatosEmision, DTE_NS+"DatosGenerales", CodigoMoneda=moneda, FechaHoraEmision=fecha_hora, Tipo=tipo_documento_fel)
         if factura.contingencia_fel and factura.numero_acceso_fel > 0:
             DatosGenerales.attrib['NumeroAcceso'] = str(factura.numero_acceso_fel)
@@ -776,11 +813,9 @@ class AccountMove(models.Model):
         if tipo_documento_fel == "FESP" and factura.partner_id.cui:
             nit_receptor = factura.partner_id.cui
 
-        fecha = factura.invoice_date.strftime('%Y-%m-%d') if factura.invoice_date else fields.Date.today().strftime('%Y-%m-%d')
-        hora = "00:00:00-06:00"
-        fecha_hora = fecha+'T'+hora
+        fecha_hora = factura._fel_fecha_hora_emision()
         
-        fecha_hoy_hora = datetime.now().strftime('%Y-%m-%dT%H:%M:%S')
+        fecha_hoy_hora = factura._fel_now_guatemala().isoformat(timespec='seconds')
 
         GTAnulacionDocumento = etree.Element(DTE_NS+"GTAnulacionDocumento", {}, Version="0.1", nsmap=NSMAP)
         SAT = etree.SubElement(GTAnulacionDocumento, DTE_NS+"SAT")
