@@ -862,7 +862,9 @@ class AccountMove(models.Model):
             if descripcion_adicional:
                 parts.append(descripcion_adicional)
 
-        return re.sub(r'\s+', ' ', " ".join(parts)).strip()
+        # SAT rechaza el ítem sin descripción: si las opciones del diario no dejan texto
+        # (p. ej. solo descripción adicional y la línea no la tiene), se envía el nombre del producto.
+        return re.sub(r'\s+', ' ', " ".join(parts)).strip() or product.name or 'Producto sin nombre'
 
     def _extra_description_from_line(self, linea):
         """Detecta si hay descripción adicional escrita manualmente"""
