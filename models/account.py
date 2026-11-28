@@ -101,6 +101,16 @@ class AccountMove(models.Model):
 
         return False
 
+    @api.model
+    def _fel_texto_direccion(self, partner):
+        """Dirección del emisor como en el RTU: calle y complemento (street2), sin comas sobrantes.
+
+        SAT valida que la dirección comercial coincida con la del establecimiento; si solo se
+        enviaba street, se perdía el complemento (p. ej. complejo, condado y zona).
+        """
+        partes = [re.sub(r'[\s,]+$', '', parte.strip()) for parte in (partner.street, partner.street2) if parte and parte.strip()]
+        return ', '.join(parte for parte in partes if parte) or 'Ciudad'
+
     def _fel_now_guatemala(self):
         """Odoo stores datetimes in UTC; fiscal dates always use Guatemala."""
         utc_now = fields.Datetime.to_datetime(fields.Datetime.now())
@@ -477,7 +487,7 @@ class AccountMove(models.Model):
         Emisor = etree.SubElement(DatosEmision, DTE_NS+"Emisor", AfiliacionIVA=factura.company_id.afiliacion_iva_fel or "GEN", CodigoEstablecimiento=str(factura.journal_id.codigo_establecimiento), CorreoEmisor=factura.company_id.email or '', NITEmisor=factura.company_id.vat.replace('-',''), NombreComercial=factura.company_id.nombre_comercial or factura.company_id.name, NombreEmisor=factura.company_id.name)
         DireccionEmisor = etree.SubElement(Emisor, DTE_NS+"DireccionEmisor")
         Direccion = etree.SubElement(DireccionEmisor, DTE_NS+"Direccion")
-        Direccion.text = factura.journal_id.direccion.street or 'Ciudad'
+        Direccion.text = factura._fel_texto_direccion(factura.journal_id.direccion)
         CodigoPostal = etree.SubElement(DireccionEmisor, DTE_NS+"CodigoPostal")
         CodigoPostal.text = factura.journal_id.direccion.zip or '01001'
         Municipio = etree.SubElement(DireccionEmisor, DTE_NS+"Municipio")
