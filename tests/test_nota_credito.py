@@ -1,3 +1,5 @@
+import base64
+
 from odoo import fields
 from odoo.tests import TransactionCase, tagged
 
@@ -58,12 +60,15 @@ class TestNitReceptorAnulacion(TransactionCase):
             'move_type': 'out_invoice', 'journal_id': journal.id, 'partner_id': partner.id,
             'invoice_date': fields.Date.context_today(self.env.user),
             'firma_fel': 'ABCDEF01-2345-6789-ABCD-EF0123456789',
+            'documento_xml_fel': base64.b64encode(
+                b'<GTDocumento><DatosGenerales FechaHoraEmision="2026-12-01T10:00:00-06:00"/></GTDocumento>'),
             'invoice_line_ids': [(0, 0, {'name': 'Servicio', 'price_unit': 10})],
         })
         self.assertEqual(invoice._fel_nit_receptor('FACT'), '2222')
         datos = invoice.dte_anulacion().xpath("//*[local-name()='DatosGenerales']")[0]
         self.assertEqual(datos.get('IDReceptor'), '2222')
         self.assertEqual(datos.get('NumeroDocumentoAAnular'), invoice.firma_fel)
+        self.assertEqual(datos.get('FechaEmisionDocumentoAnular'), '2026-12-01T10:00:00-06:00')
 
         partner.nit_facturacion_fel = False
         self.assertEqual(invoice._fel_nit_receptor('FACT'), '1111')
