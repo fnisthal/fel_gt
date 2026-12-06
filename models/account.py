@@ -497,13 +497,7 @@ class AccountMove(models.Model):
         Pais = etree.SubElement(DireccionEmisor, DTE_NS+"Pais")
         Pais.text = factura.journal_id.direccion.country_id.code or 'GT'
 
-        nit_receptor = 'CF'
-        if factura.partner_id.vat:
-            nit_receptor = factura.partner_id.vat.replace('-','')
-        if factura.partner_id.nit_facturacion_fel:
-            nit_receptor = factura.partner_id.nit_facturacion_fel.replace('-','')
-        if tipo_documento_fel == "FESP" and factura.partner_id.cui:
-            nit_receptor = factura.partner_id.cui
+        nit_receptor = factura._fel_nit_receptor(tipo_documento_fel)
             
         Receptor = etree.SubElement(DatosEmision, DTE_NS+"Receptor", IDReceptor=nit_receptor, NombreReceptor=factura.partner_id.name if not factura.partner_id.parent_id else factura.partner_id.parent_id.name)
         
@@ -800,6 +794,19 @@ class AccountMove(models.Model):
                 
         return GTDocumento
 
+    def _fel_nit_receptor(self, tipo_documento_fel):
+        """IDReceptor del DTE; la anulación debe usar el mismo que la certificación."""
+        self.ensure_one()
+        partner = self.partner_id
+        nit_receptor = 'CF'
+        if partner.vat:
+            nit_receptor = partner.vat.replace('-', '')
+        if partner.nit_facturacion_fel:
+            nit_receptor = partner.nit_facturacion_fel.replace('-', '')
+        if tipo_documento_fel == "FESP" and partner.cui:
+            nit_receptor = partner.cui
+        return nit_receptor
+
     def dte_anulacion(self):
         self.ensure_one()
         factura = self
@@ -817,11 +824,7 @@ class AccountMove(models.Model):
         if tipo_documento_fel in ['FACT', 'FACM'] and tipo_interno_factura == 'out_refund':
             tipo_documento_fel = 'NCRE'
 
-        nit_receptor = 'CF'
-        if factura.partner_id.vat:
-            nit_receptor = factura.partner_id.vat.replace('-','')
-        if tipo_documento_fel == "FESP" and factura.partner_id.cui:
-            nit_receptor = factura.partner_id.cui
+        nit_receptor = factura._fel_nit_receptor(tipo_documento_fel)
 
         fecha_hora = factura._fel_fecha_hora_emision()
         

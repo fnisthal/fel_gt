@@ -40,3 +40,30 @@ class TestNotaCreditoDesdeFactura(TransactionCase):
         otra = self.env['account.move'].browse(wizard_sin_motivo.refund_moves()['res_id'])
         self.assertEqual(otra.factura_original_id, invoice)
         self.assertFalse(otra.motivo_fel)
+
+
+@tagged('post_install', '-at_install')
+class TestNitReceptorAnulacion(TransactionCase):
+
+    def test_anulacion_usa_el_nit_de_la_certificacion(self):
+        if not self.env.company.vat:
+            self.env.company.vat = 'CF'
+        journal = self.env['account.journal'].create({
+            'name': 'Ventas prueba anulación', 'code': 'TANF', 'type': 'sale',
+            'company_id': self.env.company.id, 'tipo_documento_fel': 'FACT',
+        })
+        partner = self.env['res.partner'].create({
+            'name': 'Cliente NIT FEL', 'vat': '111-1', 'nit_facturacion_fel': '222-2'})
+        invoice = self.env['account.move'].create({
+            'move_type': 'out_invoice', 'journal_id': journal.id, 'partner_id': partner.id,
+            'invoice_date': fields.Date.context_today(self.env.user),
+            'firma_fel': 'ABCDEF01-2345-6789-ABCD-EF0123456789',
+            'invoice_line_ids': [(0, 0, {'name': 'Servicio', 'price_unit': 10})],
+        })
+        self.assertEqual(invoice._fel_nit_receptor('FACT'), '2222')
+        datos = invoice.dte_anulacion().xpath("//*[local-name()='DatosGenerales']")[0]
+        self.assertEqual(datos.get('IDReceptor'), '2222')
+        self.assertEqual(datos.get('NumeroDocumentoAAnular'), invoice.firma_fel)
+
+        partner.nit_facturacion_fel = False
+        self.assertEqual(invoice._fel_nit_receptor('FACT'), '1111')
